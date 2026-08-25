@@ -481,7 +481,7 @@ async function handleStatus(env, text, ctx) {
       const timeB = new Date(b.finished_at || b.completed_at || 0).getTime();
       return timeB - timeA;
     });
-    return jsonResponse(buildCompletedStatusPayload(lastRecords[0]));
+    return jsonResponse(buildCompletedStatusPayload(lastRecords[0], env));
   }
 
   if (tag) {
@@ -489,14 +489,14 @@ async function handleStatus(env, text, ctx) {
     if (runningData) {
       if (isStaleRunningEntry(runningData)) {
         const reaped = await reapStaleEntry(env, tag, runningData);
-        return jsonResponse(buildCompletedStatusPayload(reaped));
+        return jsonResponse(buildCompletedStatusPayload(reaped, env));
       }
       return jsonResponse(buildStatusPayload([runningData], env));
     }
 
     const lastData = await env.agent_state.get(`last:${tag}`, { type: "json" });
     if (lastData) {
-      return jsonResponse(buildCompletedStatusPayload(lastData));
+      return jsonResponse(buildCompletedStatusPayload(lastData, env));
     }
 
     return jsonResponse({
@@ -870,7 +870,7 @@ function buildStatusPayload(records, env) {
     }
 
     const taskText = data.task || "";
-    const displayRepo = getFullRepoName(data.tag, data.repo_path);
+    const displayRepo = getFullRepoName(data.tag, data.repo_path, env);
 
     if (isMultiple) {
       blocks.push(
@@ -949,7 +949,7 @@ function buildStatusPayload(records, env) {
   };
 }
 
-function buildCompletedStatusPayload(data) {
+function buildCompletedStatusPayload(data, env = {}) {
   if (!data) {
     return {
       response_type: "ephemeral",
@@ -1003,7 +1003,7 @@ function buildCompletedStatusPayload(data) {
       fields: [
         { type: "mrkdwn", text: `*Requested by:*\n${data.requested_by || "unknown"}` },
         { type: "mrkdwn", text: `*Platform:*\n${data.platform || "gitlab"}` },
-        { type: "mrkdwn", text: `*Target Repo:*\n\`${getFullRepoName(data.tag, data.repo_path)}\`` },
+        { type: "mrkdwn", text: `*Target Repo:*\n\`${getFullRepoName(data.tag, data.repo_path, env)}\`` },
         { type: "mrkdwn", text: `*Status:*\n${statusText}` },
         { type: "mrkdwn", text: `*Outcome:*\n${data.outcome || "Finished"}` },
         { type: "mrkdwn", text: `*Total Duration:*\n${data.duration || "N/A"}` },
