@@ -97,3 +97,5 @@ test-results/
 # OpenCode & Agent Artifacts
 opencode-output.log
 .opencode/
+
+antigravity_logs.md
