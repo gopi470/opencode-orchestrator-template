@@ -56,28 +56,39 @@ kv_update_stage() {
   esac
 
   local json_payload
-  json_payload=$(cat <<EOF
-{
-  "platform": "${PLATFORM:-ci}",
-  "tag": "${TARGET_TAG:-default}",
-  "repo_path": "${TARGET_REPO_PATH:-}",
-  "task": $(echo "$TASK" | jq -R .),
-  "requested_by": "${REQUESTED_BY:-user}",
-  "pipeline_url": "${PIPELINE_URL:-}",
-  "started_at": "${JOB_STARTED_AT:-$(date -u +"%Y-%m-%dT%H:%M:%SZ")}",
-  "run_task_started_at": "${_RUN_TASK_STARTED_AT:-}",
-  "stages": {
-    "deps": "✅ pre-baked",
-    "clone": "✅ cached",
-    "install_opencode": ${_S_INSTALL_OC:+\"$_S_INSTALL_OC\"},
-    "run_task": ${_S_RUN_TASK:+\"$_S_RUN_TASK\"},
-    "validate": ${_S_VALIDATE:+\"$_S_VALIDATE\"},
-    "commit": ${_S_COMMIT:+\"$_S_COMMIT\"},
-    "push": ${_S_PUSH:+\"$_S_PUSH\"}
-  }
-}
-EOF
-)
+  json_payload=$(jq -n \
+    --arg platform "${PLATFORM:-ci}" \
+    --arg tag "${TARGET_TAG:-default}" \
+    --arg repo_path "${TARGET_REPO_PATH:-}" \
+    --arg task "$TASK" \
+    --arg requested_by "${REQUESTED_BY:-user}" \
+    --arg pipeline_url "${PIPELINE_URL:-}" \
+    --arg started_at "${JOB_STARTED_AT:-$(date -u +"%Y-%m-%dT%H:%M:%SZ")}" \
+    --arg run_task_started_at "${_RUN_TASK_STARTED_AT:-}" \
+    --arg s_install "${_S_INSTALL_OC:-null}" \
+    --arg s_run_task "${_S_RUN_TASK:-null}" \
+    --arg s_validate "${_S_VALIDATE:-null}" \
+    --arg s_commit "${_S_COMMIT:-null}" \
+    --arg s_push "${_S_PUSH:-null}" \
+    '{
+      platform: $platform,
+      tag: $tag,
+      repo_path: $repo_path,
+      task: $task,
+      requested_by: $requested_by,
+      pipeline_url: $pipeline_url,
+      started_at: $started_at,
+      run_task_started_at: $run_task_started_at,
+      stages: {
+        deps: "✅ pre-baked",
+        clone: "✅ cached",
+        install_opencode: (if $s_install == "null" then null else $s_install end),
+        run_task: (if $s_run_task == "null" then null else $s_run_task end),
+        validate: (if $s_validate == "null" then null else $s_validate end),
+        commit: (if $s_commit == "null" then null else $s_commit end),
+        push: (if $s_push == "null" then null else $s_push end)
+      }
+    }')
   kv_write "running:${TARGET_TAG:-default}" "$json_payload"
 }
 
@@ -127,7 +138,7 @@ _RUN_TASK_STARTED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 kv_update_stage "run_task" "🔄 running..."
 
 SCAFFOLD_INSTRUCTIONS=""
-if [[ "${TASK}" =~ ^[Cc][Rr][Ee][Aa][Tt][Ee]: ]]; then
+if [[ "${TASK}" =~ ^(\[[a-zA-Z0-9_-]+\][[:space:]]*)?[Cc][Rr][Ee][Aa][Tt][Ee]: ]]; then
   SCAFFOLD_INSTRUCTIONS="
 
 MANDATORY FULL-STACK MONOREPO SCAFFOLDING INSTRUCTIONS:

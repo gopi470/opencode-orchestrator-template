@@ -160,8 +160,11 @@ if [ -d "backend" ]; then
     if [ -f "package.json" ]; then
       npm install --silent || true
     fi
-    npx wrangler deploy || true
-  )
+    npx wrangler deploy
+  ) || {
+    VALIDATION_STATUS="FAILED"
+    record_failure "Cloudflare worker deploy failed"
+  }
 fi
 kv_update_stage "validate" "✅ $(_stage_elapsed $T_VALIDATE)"
 

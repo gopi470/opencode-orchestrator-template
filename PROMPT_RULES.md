@@ -58,11 +58,11 @@ When invoking `/agent create: [Task Description]`, the pipeline automatically pr
 - If a user attempts to run `/agent [tag] create: ...` using a tag bracket that **already exists** in D1 SQL, the Cloudflare Worker halts execution immediately.
 - Returns an ephemeral Slack warning asking the user to choose a unique custom tag or use `/agent [tag]` to update the existing repository.
 
-### 2. Auto-Disambiguation Suffix for Implicit `create:` (`/agent create:`)
+### 2. Strict Duplicate Guard for Implicit `create:` (`/agent create:`)
 - When a user runs a default `/agent create: [prompt]` without explicit tag brackets:
   - The worker generates a slug (e.g. `bookmark-manager`).
-  - If `bookmark-manager` ALREADY exists in D1 SQL, the system automatically appends `-2`, `-3`, etc. (`bookmark-manager-2`).
-  - Provisions a clean, isolated repository (`YOUR_USER/app-bookmark-manager-2`).
+  - If `bookmark-manager` ALREADY exists in D1 SQL, the system **safely aborts** to prevent accidental repository overwrites.
+  - Returns an ephemeral Slack warning instructing the user to specify a unique tag or adjust the prompt phrasing.
 
 ### 3. Exact Case-Insensitive Tag Resolution
 - Tag lookups in Cloudflare D1 SQL database (`opencode-db`) use exact case-insensitive matching (`WHERE LOWER(tag) = LOWER(?)`).

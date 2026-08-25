@@ -21,7 +21,7 @@ opencode_agent_task:
     - TOKEN_TO_USE="${TARGET_REPO_TOKEN:-${GITLAB_TOKEN:-}}"
     - |
       if [ -n "${TARGET_REPO_PATH:-}" ]; then
-        if [[ "$TARGET_REPO_PATH" =~ gitlab\.com ]] || [ -n "${GITLAB_TOKEN:-}" ]; then
+        if [[ "$TARGET_REPO_PATH" =~ gitlab\.com ]] || ( [ "${PLATFORM:-}" = "gitlab" ] && [[ ! "$TARGET_REPO_PATH" =~ github\.com ]] ); then
           CLEAN_PATH=$(echo "$TARGET_REPO_PATH" | sed -E 's|https?://gitlab\.com/||; s|\.git$||')
           git clone "https://oauth2:${TOKEN_TO_USE}@gitlab.com/${CLEAN_PATH}.git" "$TARGET_DIR" || mkdir -p "$TARGET_DIR"
         else

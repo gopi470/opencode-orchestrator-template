@@ -1615,6 +1615,7 @@ async function handleRedeploy(env, taskText, user, ctx, params) {
       let vercelTriggerStatus = "Skipped";
       if (env.VERCEL_TOKEN) {
         try {
+          const gitType = dbTag.platform && dbTag.platform.startsWith("github") ? "github" : "gitlab";
           const deployRes = await fetch("https://api.vercel.com/v13/deployments", {
             method: "POST",
             headers: {
