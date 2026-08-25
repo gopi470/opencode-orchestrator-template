@@ -200,9 +200,7 @@ for model in "${MODELS[@]}"; do
     if grep -q -iE "(rate limit|429|quota exceeded|service unavailable|provider error)" opencode-output.log 2>/dev/null; then
       echo "⚠️ Model ${model} hit rate limit / provider error. Switching to next fallback model..."
     else
-      echo "⚠️ Model ${model} failed with exit code $EXIT_CODE. Wiping dirty state and trying next fallback model..."
-      git clean -fdx
-      git reset --hard HEAD
+      echo "⚠️ Model ${model} failed with exit code $EXIT_CODE. Leaving state intact and trying next fallback model to speed up process..."
     fi
   fi
 done
