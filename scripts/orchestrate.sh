@@ -18,32 +18,13 @@ record_failure() {
   log "ERROR: $1"
 }
 
-# --- Cloudflare KV state helpers ------------------------------------
-kv_write() {
-  [ -z "${CF_KV_TOKEN:-}" ] && return 0
-  local key="$1" payload="$2"
-  curl -sf -X PUT \
-    "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/storage/kv/namespaces/${CF_KV_NAMESPACE_ID}/values/${key}" \
-    -H "Authorization: Bearer ${CF_KV_TOKEN}" \
-    -H "Content-Type: application/json" \
-    -d "$payload" > /dev/null || true
-}
-
-kv_delete() {
-  [ -z "${CF_KV_TOKEN:-}" ] && return 0
-  local key="$1"
-  curl -sf -X DELETE \
-    "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/storage/kv/namespaces/${CF_KV_NAMESPACE_ID}/values/${key}" \
-    -H "Authorization: Bearer ${CF_KV_TOKEN}" > /dev/null || true
-}
-
+# --- Helper functions ------------------------------------
 _stage_elapsed() {
   local s=$(( $(date +%s) - $1 ))
   if [ $s -ge 60 ]; then echo "$(( s/60 ))m $(( s%60 ))s"; else echo "${s}s"; fi
 }
 
 kv_update_stage() {
-  [ -z "${CF_KV_TOKEN:-}" ] && return 0
   local stage_name="$1" stage_val="$2"
 
   case "$stage_name" in
@@ -75,30 +56,22 @@ kv_update_stage() {
 }
 EOF
 )
-  kv_write "running:${TARGET_TAG:-default}" "$json_payload"
+  
+  if [ -n "${WORKER_RELAY_URL:-}" ]; then
+    local notify_payload
+    notify_payload=$(jq -n \
+      --arg target_tag "${TARGET_TAG:-default}" \
+      --argjson state "$json_payload" \
+      '{is_intermediate: true, target_tag: $target_tag, running_state: $state}')
+    
+    curl -sf -X POST "$WORKER_RELAY_URL" \
+      -H "Content-Type: application/json" \
+      -H "X-Worker-Relay-Token: ${WORKER_RELAY_SECRET:-}" \
+      -d "$notify_payload" > /dev/null || true
+  fi
 }
 
-d1_log_history() {
-  local tag="$1" task="$2" platform="$3" repo_path="$4" requested_by="$5" outcome="$6" validation="$7" duration="$8"
-  [ -z "${CF_D1_TOKEN:-}" ] && return 0
-  [ -z "${CF_D1_ID:-}" ] && return 0
 
-  local ts_ist
-  ts_ist=$(TZ='Asia/Kolkata' date +'%Y-%m-%d %I:%M:%S %p IST' 2>/dev/null || date -u +'%Y-%m-%d %H:%M:%S UTC')
-  local cf_acc="${CF_ACCOUNT_ID:-}"
-
-  local sql_stmt
-  sql_stmt="INSERT INTO agent_run_history (tag, task, platform, repo_path, requested_by, outcome, validation, duration, created_at) VALUES ('${tag}', '$(echo "$task" | sed "s/'/''/g")', '${platform}', '${repo_path}', '${requested_by}', '$(echo "$outcome" | sed "s/'/''/g")', '${validation}', '${duration}', '${ts_ist}');"
-
-  local json_body
-  json_body=$(jq -n --arg sql "$sql_stmt" '{sql: $sql}')
-
-  curl -sf -X POST \
-    "https://api.cloudflare.com/client/v4/accounts/${cf_acc}/d1/database/${CF_D1_ID}/raw" \
-    -H "Authorization: Bearer ${CF_D1_TOKEN}" \
-    -H "Content-Type: application/json" \
-    -d "$json_body" > /dev/null || true
-}
 
 post_to_slack_worker() {
   local payload="$1"
@@ -108,6 +81,7 @@ post_to_slack_worker() {
     log "Forwarding task completion notification to Worker Relay -> $worker_url"
     curl -sf -X POST "$worker_url" \
       -H "Content-Type: application/json" \
+      -H "X-Worker-Relay-Token: ${WORKER_RELAY_SECRET:-}" \
       -d "$payload" > /dev/null || true
   fi
 }
@@ -140,6 +114,8 @@ kv_update_stage "validate" "🔄 running..."
 VALIDATION_STATUS="SKIPPED"
 if [ -f "package.json" ]; then
   if grep -q '"test":' package.json; then
+    log "Installing dependencies before test..."
+    npm install --silent || true
     log "Running npm test..."
     if npm test; then
       VALIDATION_STATUS="PASSED"
@@ -158,6 +134,17 @@ if [ -d "backend" ]; then
     export CLOUDFLARE_ACCOUNT_ID="${SPAWN_CF_ACCOUNT_ID:-${CF_ACCOUNT_ID:-}}"
     export CLOUDFLARE_API_TOKEN="${SPAWN_CF_API_TOKEN:-${CF_D1_TOKEN:-}}"
     export TARGET_CF_D1_ID="${SPAWN_CF_D1_ID:-${CF_D1_ID:-}}"
+    
+    if [ -n "$TARGET_CF_D1_ID" ]; then
+      if [ -f "wrangler.toml" ]; then
+        sed -i "s/YOUR_D1_DATABASE_ID_HERE/$TARGET_CF_D1_ID/g" wrangler.toml
+      elif [ -f "wrangler.json" ]; then
+        sed -i "s/YOUR_D1_DATABASE_ID_HERE/$TARGET_CF_D1_ID/g" wrangler.json
+      elif [ -f "wrangler.jsonc" ]; then
+        sed -i "s/YOUR_D1_DATABASE_ID_HERE/$TARGET_CF_D1_ID/g" wrangler.jsonc
+      fi
+    fi
+
     if [ -f "package.json" ]; then
       npm install --silent || true
     fi
@@ -211,6 +198,23 @@ if [[ "${TARGET_REPO_PATH:-}" =~ gitlab\.com ]] || [ "${PLATFORM:-}" = "gitlab" 
 fi
 
 DEFAULT_BRANCH="${TARGET_DEFAULT_BRANCH:-$(git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed 's@^refs/remotes/origin/@@' || echo "main")}"
+
+if ! git remote get-url origin >/dev/null 2>&1; then
+  log "Setting up origin remote..."
+  if [ -n "$TARGET_REPO_PATH" ]; then
+    if [ "$IS_GITLAB_TARGET" = true ]; then
+      CLEAN_PATH=$(echo "$TARGET_REPO_PATH" | sed -E 's|https?://gitlab\.com/||; s|\.git$||')
+      REMOTE_URL="https://oauth2:${GL_TOKEN_TO_USE}@gitlab.com/${CLEAN_PATH}.git"
+    else
+      CLEAN_PATH=$(echo "$TARGET_REPO_PATH" | sed -E 's|https?://github\.com/||; s|\.git$||')
+      REMOTE_URL="https://x-access-token:${PAT_TO_USE}@github.com/${CLEAN_PATH}.git"
+      REPO_NAME=$(echo "$CLEAN_PATH" | awk -F/ '{print $2}')
+      log "Attempting to auto-create GitHub repository $REPO_NAME..."
+      curl -sf -X POST -H "Authorization: Bearer ${PAT_TO_USE}" -H "Content-Type: application/json" https://api.github.com/user/repos -d "{\"name\":\"$REPO_NAME\", \"private\":true}" > /dev/null || true
+    fi
+    git remote add origin "$REMOTE_URL"
+  fi
+fi
 
 if [ "$CHANGES_EXIST" = true ]; then
   if [ "$PUSH_MODE" = "mr" ]; then
@@ -274,6 +278,37 @@ if [ "$CHANGES_EXIST" = true ]; then
 fi
 kv_update_stage "push" "✅ $(_stage_elapsed $T_PUSH)"
 
+if [ "$PUSH_SUCCESS" = true ] && [ -n "${VERCEL_TOKEN:-}" ] && [ -n "${TARGET_REPO_PATH:-}" ]; then
+  log "Triggering Vercel deployment & project auto-creation..."
+  PROJECT_SLUG=$(echo "$TARGET_REPO_PATH" | awk -F/ '{print $2}')
+  GIT_TYPE="github"
+  if [ "$IS_GITLAB_TARGET" = true ]; then
+    GIT_TYPE="gitlab"
+  fi
+  if [ -d "frontend" ]; then
+    log "Detected frontend directory, configuring Vercel rootDirectory..."
+    VERCEL_JSON=$(jq -n \
+      --arg name "$PROJECT_SLUG" \
+      --arg type "$GIT_TYPE" \
+      --arg repo "$TARGET_REPO_PATH" \
+      --arg ref "$DEFAULT_BRANCH" \
+      '{name: $name, projectSettings: {rootDirectory: "frontend"}, gitSource: {type: $type, repo: $repo, ref: $ref}}')
+  else
+    VERCEL_JSON=$(jq -n \
+      --arg name "$PROJECT_SLUG" \
+      --arg type "$GIT_TYPE" \
+      --arg repo "$TARGET_REPO_PATH" \
+      --arg ref "$DEFAULT_BRANCH" \
+      '{name: $name, gitSource: {type: $type, repo: $repo, ref: $ref}}')
+  fi
+    
+  curl -sf -X POST \
+    "https://api.vercel.com/v13/deployments" \
+    -H "Authorization: Bearer ${VERCEL_TOKEN}" \
+    -H "Content-Type: application/json" \
+    -d "$VERCEL_JSON" > /dev/null || true
+fi
+
 JOB_END=$(date +%s)
 JOB_START_VAL="${JOB_START_TIME:-$JOB_END}"
 JOB_DURATION_SECS=$(( JOB_END - JOB_START_VAL ))
@@ -297,22 +332,19 @@ else
   OUTCOME="Failed: ${FAILURES[*]}"
 fi
 
-d1_log_history "${TARGET_TAG}" "${TASK}" "${PLATFORM:-ci}" "${TARGET_REPO_PATH:-}" "${REQUESTED_BY:-user}" "${OUTCOME}" "${VALIDATION_STATUS}" "${DURATION_STR}"
-
-LAST_JSON=$(jq -n \
-  --arg tag "${TARGET_TAG}" \
-  --arg platform "${PLATFORM:-ci}" \
-  --arg repo "${TARGET_REPO_PATH:-}" \
+NOTIFY_PAYLOAD=$(jq -n \
   --arg task "$TASK" \
-  --arg user "${REQUESTED_BY:-user}" \
+  --arg requested_by "${REQUESTED_BY:-user}" \
+  --arg target_tag "${TARGET_TAG}" \
+  --arg target_repo_path "${TARGET_REPO_PATH:-}" \
+  --arg platform "${PLATFORM:-ci}" \
   --arg outcome "${OUTCOME}" \
+  --arg validation "${VALIDATION_STATUS}" \
   --arg duration "${DURATION_STR}" \
-  --arg finished "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" \
-  --arg pipe "${PIPELINE_URL:-}" \
-  '{tag: $tag, platform: $platform, repo_path: $repo, task: $task, requested_by: $user, outcome: $outcome, duration: $duration, finished_at: $finished, pipeline_url: $pipe}')
+  --arg slack_response_url "${SLACK_RESPONSE_URL:-}" \
+  --arg pipeline_url "${PIPELINE_URL:-}" \
+  '{task: $task, requested_by: $requested_by, target_tag: $target_tag, target_repo_path: $target_repo_path, platform: $platform, outcome: $outcome, validation: $validation, duration: $duration, slack_response_url: $slack_response_url, pipeline_url: $pipeline_url}')
 
-kv_delete "lock:${TARGET_TAG}"
-kv_delete "running:${TARGET_TAG}"
-kv_write "last:${TARGET_TAG}" "$LAST_JSON"
+post_to_slack_worker "$NOTIFY_PAYLOAD"
 
 log "Orchestration phase complete. Outcome: ${OUTCOME}"

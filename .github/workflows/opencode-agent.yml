@@ -40,6 +40,8 @@ jobs:
           TARGET_PUSH_MODE: ${{ github.event.client_payload.target_push_mode }}
           SLACK_RESPONSE_URL: ${{ github.event.client_payload.slack_response_url }}
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          WORKER_RELAY_URL: ${{ secrets.WORKER_RELAY_URL }}
+          WORKER_RELAY_SECRET: ${{ secrets.WORKER_RELAY_SECRET }}
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
@@ -49,6 +51,7 @@ jobs:
           CF_KV_TOKEN: ${{ secrets.CF_KV_TOKEN }}
           SPAWN_CF_ACCOUNT_ID: ${{ secrets.SPAWN_CF_ACCOUNT_ID }}
           SPAWN_CF_API_TOKEN: ${{ secrets.SPAWN_CF_API_TOKEN }}
+          SPAWN_CF_D1_ID: ${{ secrets.SPAWN_CF_D1_ID }}
           SPAWN_CF_D1_TOKEN: ${{ secrets.SPAWN_CF_D1_TOKEN }}
           SPAWN_CF_KV_TOKEN: ${{ secrets.SPAWN_CF_KV_TOKEN }}
           SPAWN_CF_SUBDOMAIN: ${{ secrets.SPAWN_CF_SUBDOMAIN }}

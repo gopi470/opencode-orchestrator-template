@@ -18,8 +18,8 @@ Before configuring environment variables, select the deployment architecture tha
 - **Token Permissions**: Your Account 1 API Token (`CF_D1_TOKEN` / `CF_KV_TOKEN`) **MUST have `Workers Scripts:Edit`**, `D1:Edit`, and `Workers KV Storage:Edit` permissions.
 - **Configuration**: Leave `SPAWN_CF_*` variables empty (system automatically uses Account 1).
 
-### 2️⃣ Dual Cloudflare Accounts Setup *(Isolated Edge Architecture)*
-- **Use Case**: Best for isolating central infrastructure (Account 1: Relay Worker, D1 SQL Database, Workers KV) from spawned application backend Workers (Account 2).
+### 2️⃣ Dual Cloudflare Accounts Setup *(Optional - For Clutter-Free Isolation)*
+- **Use Case**: Best for users who need a clutter-free working environment by isolating central infrastructure (Account 1: Relay Worker, D1 SQL Database, Workers KV) from spawned application backend Workers (Account 2).
 - **Single Central Database Architecture (By Default)**:
   - **Account 1**: Hosts the single central Cloudflare D1 SQL database (`opencode-db`), Workers KV (`agent_state`), and Worker Relay script.
   - **Account 2**: Dynamically hosts spawned full-stack Hono Worker REST API scripts (`app-*-api.workers.dev`). 
@@ -48,6 +48,8 @@ Below is the complete reference catalog of all environment variables used in the
 | :--- | :--- | :--- | :--- |
 | **`SLACK_SIGNING_SECRET`** | Slack App | Slack App ➔ Basic Information ➔ App Credentials | Cloudflare Worker Secret |
 | **`SLACK_WEBHOOK_URL`** | Slack App | Slack App ➔ Incoming Webhooks URL | Cloudflare Worker Secret & CI Secrets |
+| **`WORKER_RELAY_URL`** | Worker | The live `https://<your-worker-subdomain>.workers.dev/` URL of your deployed Slack Worker. **CRITICAL for Dual Account setups and intermediate stage updates!** | CI Secrets |
+| **`WORKER_RELAY_SECRET`** | Worker | Security token to authenticate CI orchestrator webhooks hitting the `/notify` endpoint. **You must generate this yourself** (e.g., using a random password generator or `openssl rand -hex 32`). Must match in CI and Worker. | Cloudflare Worker Secret & CI Secrets |
 | **`VERCEL_TOKEN`** | Vercel | Vercel Account Settings ➔ Tokens (Frontend Edge Deployment) | Cloudflare Worker Secret & CI Secrets |
 | **`CF_ACCOUNT_ID`** | Cloudflare (Acc 1) | Account 1 ID (Relay Worker & D1 Database) | `wrangler.jsonc` & CI Secrets |
 | **`CF_D1_ID`** | Cloudflare (Acc 1) | D1 SQL Database UUID (`opencode-db`) | `wrangler.jsonc` & CI Secrets |
@@ -62,7 +64,7 @@ Below is the complete reference catalog of all environment variables used in the
 | **`SPAWN_CF_SUBDOMAIN`** | Cloudflare (Acc 2) | Account 2 Workers Subdomain (e.g. `mycompany`) *(Optional)* | Cloudflare Worker Secret |
 | **`TARGET_APP_PLATFORM`**| Target App Repo | Target output platform override | Cloudflare Worker Secret |
 | **`TARGET_USER`** | Target App Repo | Target username/handle for repository creation | Cloudflare Worker Secret & CI Secrets |
-| **`TARGET_USER_NAME`** | Target App Repo | Full name for git commits on target app repositories | CI Secrets |
+| **`TARGET_USER_NAME`** | Target App Repo | Actual Full Name (e.g., "John Doe") for git commits. **Do NOT use a generic username here (some will confuse with username), this is for commit authorship and must be your actual Full Name.** | CI Secrets |
 | **`TARGET_USER_EMAIL`**| Target App Repo | Verified email for git commits (for contribution credit) | CI Secrets |
 | **`TARGET_REPO_TOKEN`**| Target App Repo | Generic PAT token used to clone, push, and open PRs/MRs on target repos | Cloudflare Worker Secret & CI Secrets |
 | **`SLOTx_PLATFORM`** | Orchestrator Slot | Target platform for Slot x (where `x` can be 1, 2, 3, or 4: `'github'` or `'gitlab'`) | Cloudflare Worker Secret |
@@ -105,6 +107,7 @@ Below is the complete reference catalog of all environment variables used in the
    # Slack Secrets
    npx wrangler secret put SLACK_SIGNING_SECRET
    npx wrangler secret put SLACK_WEBHOOK_URL
+   npx wrangler secret put WORKER_RELAY_SECRET
 
    # Vercel Deployment Secret
    npx wrangler secret put VERCEL_TOKEN
@@ -163,20 +166,22 @@ In your Orchestrator repository Settings ➔ **Secrets**:
 
 Add the following environment secrets:
 1. `SLACK_WEBHOOK_URL`
-2. `VERCEL_TOKEN`
-3. `CF_ACCOUNT_ID`
-4. `CF_D1_ID`
-5. `CF_D1_TOKEN`
-6. `CF_KV_NAMESPACE_ID`
-7. `CF_KV_TOKEN`
-8. `SPAWN_CF_ACCOUNT_ID` *(Optional)*
-9. `SPAWN_CF_API_TOKEN` *(Optional)*
-10. `SPAWN_CF_D1_ID` *(Optional)*
-11. `SPAWN_CF_SUBDOMAIN` *(Optional)*
-12. `TARGET_REPO_TOKEN`
-13. `TARGET_USER_NAME`
-14. `TARGET_USER_EMAIL`
-15. `OPENCODE_API_KEY` *(Optional)*
+2. `WORKER_RELAY_URL` (The `https://...workers.dev/` URL of your deployed Slack Worker)
+3. `WORKER_RELAY_SECRET` (The custom password/token you generated to secure your webhook payload)
+4. `VERCEL_TOKEN`
+5. `CF_ACCOUNT_ID`
+6. `CF_D1_ID`
+7. `CF_D1_TOKEN`
+8. `CF_KV_NAMESPACE_ID`
+9. `CF_KV_TOKEN`
+10. `SPAWN_CF_ACCOUNT_ID` *(Optional)*
+11. `SPAWN_CF_API_TOKEN` *(Optional)*
+12. `SPAWN_CF_D1_ID` *(Optional)*
+13. `SPAWN_CF_SUBDOMAIN` *(Optional)*
+14. `TARGET_REPO_TOKEN`
+15. `TARGET_USER_NAME`
+16. `TARGET_USER_EMAIL`
+17. `OPENCODE_API_KEY` *(Optional)*
 
 ---
 
@@ -187,6 +192,11 @@ Add the following environment secrets:
    `https://<your-worker-subdomain>.workers.dev/`
 3. Register `/agent`, `/agent-1`, `/agent-2`, `/agent-3`, `/agent-4`, `/bind`, `/tags`, `/history`, `/redeploy`, `/test`, `/delete`, `/check`, `/unlock`, `/help`.
 4. Go to **Interactivity & Shortcuts**, toggle **ON**, set **Request URL** to `https://<your-worker-subdomain>.workers.dev/` and click **Save Changes**.
+5. **Turn on Webhooks (Critical to overcome the 30-minute Slack timeout flaw):**
+   - Go to **Incoming Webhooks** in the sidebar.
+   - Toggle **Activate Incoming Webhooks** to **ON**.
+   - Click **Add New Webhook to Workspace** and select the channel where you want the orchestrator to post completion results if tasks take longer than 30 minutes.
+   - Copy the generated Webhook URL. This is your `SLACK_WEBHOOK_URL` secret.
 
 ---
 

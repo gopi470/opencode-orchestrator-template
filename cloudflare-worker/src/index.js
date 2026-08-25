@@ -21,18 +21,40 @@ const ENCODER = new TextEncoder();
 const MAX_TASK_LENGTH = 20000;
 const MAX_JOB_RUNTIME_SECS = 5 * 3600 + 45 * 60;
 
+let tablesInitialized = false;
+
+async function ensureTablesExist(env) {
+  if (!env.DB || tablesInitialized) return;
+  try {
+    await env.DB.batch([
+      env.DB.prepare("CREATE TABLE IF NOT EXISTS target_tags (id INTEGER PRIMARY KEY AUTOINCREMENT, tag TEXT UNIQUE NOT NULL, repo_path TEXT NOT NULL, platform TEXT NOT NULL DEFAULT 'github', push_mode TEXT NOT NULL DEFAULT 'direct', live_frontend_url TEXT, live_backend_url TEXT, status TEXT NOT NULL DEFAULT 'active')"),
+      env.DB.prepare("CREATE TABLE IF NOT EXISTS agent_run_history (id INTEGER PRIMARY KEY AUTOINCREMENT, tag TEXT NOT NULL, task TEXT NOT NULL, platform TEXT NOT NULL, repo_path TEXT, requested_by TEXT NOT NULL, outcome TEXT NOT NULL, validation TEXT NOT NULL, duration TEXT NOT NULL, created_at TEXT NOT NULL)"),
+      env.DB.prepare("CREATE TABLE IF NOT EXISTS agent_redeploy_history (id INTEGER PRIMARY KEY AUTOINCREMENT, tag TEXT NOT NULL, repo_path TEXT NOT NULL, requested_by TEXT NOT NULL, status TEXT NOT NULL, live_frontend_url TEXT, live_backend_url TEXT, duration TEXT NOT NULL, created_at TEXT NOT NULL)")
+    ]);
+    tablesInitialized = true;
+  } catch (err) {
+    console.error("D1 Init Error:", err);
+  }
+}
+
 export default {
   async fetch(request, env, ctx) {
     if (request.method !== "POST") {
       return new Response("Not found", { status: 404 });
     }
 
+    await ensureTablesExist(env);
+
     const rawBody = await request.text();
 
     // Check if JSON payload to Worker Relay /notify
     try {
       const parsed = JSON.parse(rawBody);
-      if (parsed && (parsed.text || parsed.blocks)) {
+      if (parsed && (parsed.text || parsed.blocks || parsed.is_intermediate)) {
+        const relayToken = request.headers.get("X-Worker-Relay-Token");
+        if (!env.WORKER_RELAY_SECRET || relayToken !== env.WORKER_RELAY_SECRET) {
+          return new Response("Unauthorized Relay Payload", { status: 401 });
+        }
         return handleNotify(env, parsed);
       }
     } catch (e) {}
@@ -560,10 +582,6 @@ async function handleTags(env) {
   }
 
   try {
-    await env.DB.prepare(
-      "CREATE TABLE IF NOT EXISTS target_tags (id INTEGER PRIMARY KEY AUTOINCREMENT, tag TEXT UNIQUE NOT NULL, repo_path TEXT NOT NULL, platform TEXT NOT NULL DEFAULT 'github', push_mode TEXT NOT NULL DEFAULT 'direct', live_frontend_url TEXT, live_backend_url TEXT, status TEXT NOT NULL DEFAULT 'active')"
-    ).run();
-
     const res = await env.DB.prepare("SELECT * FROM target_tags ORDER BY id ASC").all();
     const rows = res.results || [];
 
@@ -1063,7 +1081,7 @@ async function handleDelete(env, taskText, user, ctx) {
       let repoDelStatus = "Skipped";
       if (dbTag.platform && dbTag.platform.startsWith("github")) {
         const isAcc2 = dbTag.platform === "github-2";
-        const patToken = isAcc2 ? (env.GITHUB_PAT_2 || env.GITHUB_PAT) : (env.GITHUB_PAT || env.GITHUB_TOKEN);
+        const patToken = env.TARGET_REPO_TOKEN || (isAcc2 ? (env.GITHUB_PAT_2 || env.GITHUB_PAT) : (env.GITHUB_PAT || env.GITHUB_TOKEN));
         if (patToken) {
           try {
             const ghRes = await fetch(`https://api.github.com/repos/${repoPath}`, {
@@ -1078,18 +1096,19 @@ async function handleDelete(env, taskText, user, ctx) {
             repoDelStatus = `Failed: ${err.message}`;
           }
         }
-      } else if (env.GITLAB_TOKEN) {
+      } else if (env.TARGET_REPO_TOKEN || env.GITLAB_TOKEN) {
+        const glToken = env.TARGET_REPO_TOKEN || env.GITLAB_TOKEN;
         try {
           const encodedPath = encodeURIComponent(repoPath);
           const getRes = await fetch(`https://gitlab.com/api/v4/projects/${encodedPath}`, {
-            headers: { "PRIVATE-TOKEN": env.GITLAB_TOKEN },
+            headers: { "PRIVATE-TOKEN": glToken },
           });
           if (getRes.ok) {
             const projData = await getRes.json();
             const projId = projData.id;
             const delRes = await fetch(`https://gitlab.com/api/v4/projects/${projId}`, {
               method: "DELETE",
-              headers: { "PRIVATE-TOKEN": env.GITLAB_TOKEN },
+              headers: { "PRIVATE-TOKEN": glToken },
             });
             repoDelStatus = delRes.ok ? "Deleted" : `HTTP ${delRes.status}`;
           } else {
@@ -1316,12 +1335,6 @@ async function handleHistory(env, taskText) {
     });
   }
 
-  try {
-    await env.DB.prepare(
-      "CREATE TABLE IF NOT EXISTS agent_run_history (id INTEGER PRIMARY KEY AUTOINCREMENT, tag TEXT NOT NULL, task TEXT NOT NULL, platform TEXT NOT NULL, repo_path TEXT, requested_by TEXT NOT NULL, outcome TEXT NOT NULL, validation TEXT NOT NULL, duration TEXT NOT NULL, created_at TEXT NOT NULL)"
-    ).run();
-  } catch (e) {}
-
   let limit = 3;
   let filterTag = null;
   const rawArgs = taskText.trim();
@@ -1467,6 +1480,15 @@ async function handleNotify(env, payload) {
     const runDuration = duration || "0s";
     const tsIST = formatTo12HourIST(new Date().toISOString());
 
+    if (payload.is_intermediate && env.agent_state) {
+      try {
+        await env.agent_state.put(`running:${tag}`, JSON.stringify(payload.running_state));
+        return new Response("Intermediate state updated", { status: 200 });
+      } catch (err) {
+        console.error("Intermediate KV Update Error:", err);
+      }
+    }
+
     if (env.DB) {
       try {
         await env.DB.prepare(
@@ -1484,6 +1506,31 @@ async function handleNotify(env, payload) {
         ).run();
       } catch (dbErr) {
         console.error("D1 History Insert Error:", dbErr);
+      }
+    }
+
+    if (env.agent_state) {
+      try {
+        await Promise.all([
+          env.agent_state.delete(`lock:${tag}`).catch(() => {}),
+          env.agent_state.delete(`running:${tag}`).catch(() => {}),
+          env.agent_state.put(
+            `last:${tag}`,
+            JSON.stringify({
+              tag,
+              platform: runPlatform,
+              repo_path: repoPath,
+              task: task || "",
+              requested_by: user,
+              outcome: runOutcome,
+              duration: runDuration,
+              finished_at: new Date().toISOString(),
+              pipeline_url: payload.pipeline_url || ""
+            })
+          ).catch(() => {})
+        ]);
+      } catch (kvErr) {
+        console.error("KV Lock Cleanup Error:", kvErr);
       }
     }
 
@@ -1538,12 +1585,6 @@ async function handleRedeploy(env, taskText, user, ctx, params) {
       text: "⚠️ *Cloudflare D1 database is not bound.* Cannot execute redeployment.",
     });
   }
-
-  try {
-    await env.DB.prepare(
-      "CREATE TABLE IF NOT EXISTS agent_redeploy_history (id INTEGER PRIMARY KEY AUTOINCREMENT, tag TEXT NOT NULL, repo_path TEXT NOT NULL, requested_by TEXT NOT NULL, status TEXT NOT NULL, live_frontend_url TEXT, live_backend_url TEXT, duration TEXT NOT NULL, created_at TEXT NOT NULL)"
-    ).run();
-  } catch (e) {}
 
   const rawArgs = (taskText || "").trim();
   const lowerArgs = rawArgs.toLowerCase();
@@ -1644,7 +1685,7 @@ async function handleRedeploy(env, taskText, user, ctx, params) {
             body: JSON.stringify({
               name: projectSlug,
               gitSource: {
-                type: "gitlab",
+                type: gitType,
                 repo: repoPath,
                 ref: "main",
               },

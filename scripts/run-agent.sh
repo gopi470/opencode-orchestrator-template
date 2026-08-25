@@ -21,23 +21,13 @@ if [ -z "${PUSH_MODE:-}" ]; then
   exit 1
 fi
 
-# --- Cloudflare KV state helpers ------------------------------------
+# --- State helpers ------------------------------------
 _S_INSTALL_OC=""   # empty = pending | "🔄 running..." = active | "✅ Xm Ys" = done
 _S_RUN_TASK=""
 _RUN_TASK_STARTED_AT=""
 _S_VALIDATE=""
 _S_COMMIT=""
 _S_PUSH=""
-
-kv_write() {
-  [ -z "${CF_KV_TOKEN:-}" ] && return 0
-  local key="$1" payload="$2"
-  curl -sf -X PUT \
-    "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/storage/kv/namespaces/${CF_KV_NAMESPACE_ID}/values/${key}" \
-    -H "Authorization: Bearer ${CF_KV_TOKEN}" \
-    -H "Content-Type: application/json" \
-    -d "$payload" > /dev/null || true
-}
 
 _stage_elapsed() {
   local s=$(( $(date +%s) - $1 ))
@@ -89,7 +79,18 @@ kv_update_stage() {
         push: (if $s_push == "null" then null else $s_push end)
       }
     }')
-  kv_write "running:${TARGET_TAG:-default}" "$json_payload"
+  if [ -n "${WORKER_RELAY_URL:-}" ]; then
+    local notify_payload
+    notify_payload=$(jq -n \
+      --arg target_tag "${TARGET_TAG:-default}" \
+      --argjson state "$json_payload" \
+      '{is_intermediate: true, target_tag: $target_tag, running_state: $state}')
+    
+    curl -sf -X POST "$WORKER_RELAY_URL" \
+      -H "Content-Type: application/json" \
+      -H "X-Worker-Relay-Token: ${WORKER_RELAY_SECRET:-}" \
+      -d "$notify_payload" > /dev/null || true
+  fi
 }
 
 export PATH="$HOME/.opencode/bin:$PATH"
@@ -107,6 +108,13 @@ cd "$TARGET_DIR"
 
 GIT_USER_NAME="${TARGET_USER_NAME:-${GIT_USER_NAME_1:-${GITHUB_USER_NAME:-${GITLAB_USER_NAME:-OpenCode Agent}}}}"
 GIT_USER_EMAIL="${TARGET_USER_EMAIL:-${GIT_USER_EMAIL_1:-${GITHUB_USER_EMAIL:-${GITLAB_USER_EMAIL:-agent@local}}}}"
+
+if [ ! -d ".git" ]; then
+  git init -b main
+  git config user.name "$GIT_USER_NAME"
+  git config user.email "$GIT_USER_EMAIL"
+  git commit --allow-empty -m "Initial commit"
+fi
 
 git config user.name "$GIT_USER_NAME"
 git config user.email "$GIT_USER_EMAIL"
@@ -152,6 +160,7 @@ MANDATORY FULL-STACK MONOREPO SCAFFOLDING INSTRUCTIONS:
      b. Prefix table names with {app_slug}__{table_name} replacing all hyphens with underscores (e.g. bookmark_manager__bookmarks). SQLite table names CANNOT contain hyphens!
      c. Execute table creation queries on worker startup/middleware (collapsed to a single line without raw newlines, e.g. CREATE TABLE IF NOT EXISTS...) so tables bootstrap automatically.
      d. Provide a local in-memory fallback array for local CI tests if c.env?.DB is absent.
+     e. In wrangler.jsonc or wrangler.toml, configure the D1 database binding 'DB' with database_name 'opencode-db' and database_id EXACTLY set to the placeholder string 'YOUR_D1_DATABASE_ID_HERE'. The orchestrator will dynamically inject the real ID during deployment.
    - IF DATABASE NOT NEEDED: Keep backend lightweight with Hono.
 5. Ensure both /frontend and /backend have complete package.json files (backend package.json MUST include "hono" in dependencies and "@cloudflare/workers-types", "typescript", "wrangler": "^4.0.0" in devDependencies), src/index.ts, and wrangler.jsonc or wrangler.toml ready for wrangler deployment.
 6. LOCAL TEST CLEANUP RULE: When testing local background servers (e.g. wrangler dev), save the background PID (e.g. npx wrangler dev & PID=\$!) and terminate using kill \$PID or fuser -k 8787/tcp. Never use pkill -f 'wrangler dev' as it matches its own shell command line and causes subshell timeouts!
@@ -177,16 +186,24 @@ RUN_SUCCESS=false
 
 for model in "${MODELS[@]}"; do
   echo "== Running OpenCode Agent with model: ${model} =="
-  if opencode run "$FULL_TASK" --model "$model" --auto 2>&1 | tee opencode-output.log; then
-    if grep -q -iE "(rate limit|429|quota exceeded|service unavailable|provider error)" opencode-output.log 2>/dev/null; then
-      echo "⚠️ Model ${model} hit rate limit / provider error. Switching to next fallback model..."
-      continue
-    fi
+  
+  set +e
+  opencode run "$FULL_TASK" --model "$model" --auto 2>&1 | tee opencode-output.log
+  EXIT_CODE=${PIPESTATUS[0]}
+  set -e
+
+  if [ $EXIT_CODE -eq 0 ]; then
     RUN_SUCCESS=true
     echo "✅ OpenCode run completed successfully using model: ${model}"
     break
   else
-    echo "⚠️ Model ${model} failed with exit code $?. Trying next fallback model..."
+    if grep -q -iE "(rate limit|429|quota exceeded|service unavailable|provider error)" opencode-output.log 2>/dev/null; then
+      echo "⚠️ Model ${model} hit rate limit / provider error. Switching to next fallback model..."
+    else
+      echo "⚠️ Model ${model} failed with exit code $EXIT_CODE. Wiping dirty state and trying next fallback model..."
+      git clean -fdx
+      git reset --hard HEAD
+    fi
   fi
 done
 
