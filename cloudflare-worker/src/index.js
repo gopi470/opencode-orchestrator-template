@@ -1132,10 +1132,29 @@ async function handleDelete(env, taskText, user, ctx) {
       try {
         await env.DB.prepare("DELETE FROM target_tags WHERE tag = ?").bind(tag).run();
         const appPrefix = cleanSlug.replace(/-/g, "_") + "__%";
-        const tablesRes = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE ?").bind(appPrefix).all();
-        if (tablesRes && tablesRes.results) {
-          for (const tbl of tablesRes.results) {
-            await env.DB.prepare(`DROP TABLE IF EXISTS "${tbl.name}"`).run().catch(() => {});
+        
+        if (env.SPAWN_CF_D1_ID && env.SPAWN_CF_API_TOKEN && cfAccId) {
+          const qRes = await fetch(`https://api.cloudflare.com/client/v4/accounts/${cfAccId}/d1/database/${env.SPAWN_CF_D1_ID}/query`, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${env.SPAWN_CF_API_TOKEN}`, "Content-Type": "application/json" },
+            body: JSON.stringify({ sql: "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE ?", params: [appPrefix] })
+          });
+          const qData = await qRes.json();
+          if (qData.success && qData.result && qData.result[0] && qData.result[0].results) {
+            for (const tbl of qData.result[0].results) {
+              await fetch(`https://api.cloudflare.com/client/v4/accounts/${cfAccId}/d1/database/${env.SPAWN_CF_D1_ID}/query`, {
+                method: "POST",
+                headers: { Authorization: `Bearer ${env.SPAWN_CF_API_TOKEN}`, "Content-Type": "application/json" },
+                body: JSON.stringify({ sql: `DROP TABLE IF EXISTS "${tbl.name}"` })
+              });
+            }
+          }
+        } else {
+          const tablesRes = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE ?").bind(appPrefix).all();
+          if (tablesRes && tablesRes.results) {
+            for (const tbl of tablesRes.results) {
+              await env.DB.prepare(`DROP TABLE IF EXISTS "${tbl.name}"`).run().catch(() => {});
+            }
           }
         }
       } catch (err) {

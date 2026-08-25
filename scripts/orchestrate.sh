@@ -157,6 +157,7 @@ if [ -d "backend" ]; then
     cd backend
     export CLOUDFLARE_ACCOUNT_ID="${SPAWN_CF_ACCOUNT_ID:-${CF_ACCOUNT_ID:-}}"
     export CLOUDFLARE_API_TOKEN="${SPAWN_CF_API_TOKEN:-${CF_D1_TOKEN:-}}"
+    export TARGET_CF_D1_ID="${SPAWN_CF_D1_ID:-${CF_D1_ID:-}}"
     if [ -f "package.json" ]; then
       npm install --silent || true
     fi

@@ -20,9 +20,10 @@ Before configuring environment variables, select the deployment architecture tha
 
 ### 2️⃣ Dual Cloudflare Accounts Setup *(Isolated Edge Architecture)*
 - **Use Case**: Best for isolating central infrastructure (Account 1: Relay Worker, D1 SQL Database, Workers KV) from spawned application backend Workers (Account 2).
-- **Single Central Database Architecture**:
+- **Single Central Database Architecture (By Default)**:
   - **Account 1**: Hosts the single central Cloudflare D1 SQL database (`opencode-db`), Workers KV (`agent_state`), and Worker Relay script.
-  - **Account 2**: Dynamically hosts spawned full-stack Hono Worker REST API scripts (`app-*-api.workers.dev`). Account 2 **does NOT require creating a second D1 database manually** — all app tags and metadata are managed centrally on Account 1!
+  - **Account 2**: Dynamically hosts spawned full-stack Hono Worker REST API scripts (`app-*-api.workers.dev`). 
+- **Optional D1 Persistence in Account 2**: If you want spawned apps to use a database, you must manually create a single shared D1 database in Account 2 (e.g. `opencode-apps-db`) and provide its ID as `SPAWN_CF_D1_ID`. The system will automatically deploy apps to this Account 2 database and handle cross-account REST API teardowns during `/delete`.
 - **Token Permissions**:
   - `CF_D1_TOKEN` / `CF_KV_TOKEN`: `D1:Edit` & `Workers KV Storage:Edit` on **Account 1**.
   - `SPAWN_CF_API_TOKEN`: `Workers Scripts:Edit` on **Account 2**.
@@ -54,8 +55,9 @@ Below is the complete reference catalog of all environment variables used in the
 | **`CF_KV_NAMESPACE_ID`**| Cloudflare (Acc 1) | Workers KV Namespace UUID (`agent_state`) | `wrangler.jsonc` & CI Secrets |
 | **`CF_KV_TOKEN`** | Cloudflare (Acc 1) | API Token with **Workers KV Storage:Edit** permissions | CI Secrets |
 | **`SPAWN_CF_ACCOUNT_ID`**| Cloudflare (Acc 2) | Account 2 ID *(Optional — if omitted, system falls back to Account 1)* | Cloudflare Worker Secret & CI Secrets |
-| **`SPAWN_CF_API_TOKEN`** | Cloudflare (Acc 2) | Account 2 API Token with **Workers Scripts:Edit** permission *(Optional)* | Cloudflare Worker Secret & CI Secrets |
-| **`SPAWN_CF_D1_TOKEN`** | Cloudflare (Acc 2) | Account 2 API Token with **D1:Edit** permission *(Optional)* | CI Secrets (Optional) |
+| **`SPAWN_CF_API_TOKEN`** | Cloudflare (Acc 2) | Account 2 API Token with **Workers Scripts:Edit** AND **D1:Edit** permissions *(Optional)* | Cloudflare Worker Secret & CI Secrets |
+| **`SPAWN_CF_D1_ID`** | Cloudflare (Acc 2) | Account 2 D1 SQL Database UUID for spawned apps *(Optional)* | Cloudflare Worker Secret & CI Secrets |
+| **`SPAWN_CF_D1_TOKEN`** | Cloudflare (Acc 2) | Account 2 API Token with **D1:Edit** permission *(Optional, can use SPAWN_CF_API_TOKEN instead)* | CI Secrets (Optional) |
 | **`SPAWN_CF_KV_TOKEN`** | Cloudflare (Acc 2) | Account 2 API Token with **Workers KV Storage:Edit** permission *(Optional)* | CI Secrets (Optional) |
 | **`SPAWN_CF_SUBDOMAIN`** | Cloudflare (Acc 2) | Account 2 Workers Subdomain (e.g. `mycompany`) *(Optional)* | Cloudflare Worker Secret |
 | **`TARGET_APP_PLATFORM`**| Target App Repo | Target output platform override | Cloudflare Worker Secret |
@@ -125,15 +127,17 @@ Below is the complete reference catalog of all environment variables used in the
 If you choose **Option 2 (Dual Cloudflare Accounts Setup)** to host spawned backend Worker APIs on a separate Cloudflare account:
 
 1. **Get Account 2 Account ID**: Log in to [dash.cloudflare.com](https://dash.cloudflare.com) under Account 2 ➔ Copy **Account ID** from the right sidebar (`SPAWN_CF_ACCOUNT_ID`).
-2. **Create Account 2 API Token**: Go to **My Profile** ➔ **API Tokens** ➔ **Create Token** ➔ Select **Edit Cloudflare Workers** template (`Account - Workers Scripts: Edit` permission) ➔ Copy Token (`SPAWN_CF_API_TOKEN`).
-3. **Get Account 2 Workers Subdomain**: Go to **Workers & Pages** in Account 2 ➔ Copy your Workers subdomain (e.g., `mycompany` from `mycompany.workers.dev`) (`SPAWN_CF_SUBDOMAIN`).
-4. **Save Account 2 Secrets**:
+2. **Create Account 2 API Token**: Go to **My Profile** ➔ **API Tokens** ➔ **Create Token** ➔ Select **Edit Cloudflare Workers** template (`Account - Workers Scripts: Edit` permission) AND explicitly add `Account - D1: Edit` permission ➔ Copy Token (`SPAWN_CF_API_TOKEN`).
+3. **Create Shared D1 Database (If apps need DB)**: Run `npx wrangler d1 create opencode-apps-db` while authenticated as Account 2, and copy the `database_id` (`SPAWN_CF_D1_ID`).
+4. **Get Account 2 Workers Subdomain**: Go to **Workers & Pages** in Account 2 ➔ Copy your Workers subdomain (e.g., `mycompany` from `mycompany.workers.dev`) (`SPAWN_CF_SUBDOMAIN`).
+5. **Save Account 2 Secrets**:
    ```bash
    npx wrangler secret put SPAWN_CF_ACCOUNT_ID
    npx wrangler secret put SPAWN_CF_API_TOKEN
+   npx wrangler secret put SPAWN_CF_D1_ID
    npx wrangler secret put SPAWN_CF_SUBDOMAIN
    ```
-   *(Also add `SPAWN_CF_ACCOUNT_ID`, `SPAWN_CF_API_TOKEN`, and `SPAWN_CF_SUBDOMAIN` to your CI/CD secrets).*
+   *(Also add `SPAWN_CF_ACCOUNT_ID`, `SPAWN_CF_API_TOKEN`, `SPAWN_CF_D1_ID`, and `SPAWN_CF_SUBDOMAIN` to your CI/CD secrets).*
 
 ---
 
