@@ -1,0 +1,26 @@
+{
+  "$schema": "https://raw.githubusercontent.com/cloudflare/workers-sdk/main/packages/wrangler/config-schema.json",
+  "name": "opencode-agent-relay",
+  "main": "src/index.js",
+  "compatibility_date": "2025-01-01",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "opencode-db",
+      "database_id": "YOUR_D1_DATABASE_ID_HERE"
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "agent_state",
+      "id": "YOUR_KV_NAMESPACE_ID_HERE"
+    }
+  ],
+  "vars": {
+    "GITLAB_PROJECT_ID": "YOUR_GITLAB_PROJECT_ID",
+    "GITLAB_REF": "main"
+  }
+}

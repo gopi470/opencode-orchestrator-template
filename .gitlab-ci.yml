@@ -1,0 +1,34 @@
+stages:
+  - run-agent
+
+variables:
+  GIT_DEPTH: 1
+
+opencode_agent_task:
+  stage: run-agent
+  image: node:20
+  timeout: 45m
+  rules:
+    - if: '$TASK != null && $TASK != ""'
+  script:
+    - chmod +x scripts/run-agent.sh scripts/orchestrate.sh
+    - TARGET_DIR="target_repo"
+    - mkdir -p "$TARGET_DIR"
+    - export PUSH_MODE="${TARGET_PUSH_MODE:-direct}"
+    - export BRANCH_NAME="agent/task-$(date +%s)"
+    - export PLATFORM="gitlab"
+    - export PIPELINE_URL="$CI_PIPELINE_URL"
+    - TOKEN_TO_USE="${TARGET_REPO_TOKEN:-${GITLAB_TOKEN:-}}"
+    - |
+      if [ -n "${TARGET_REPO_PATH:-}" ]; then
+        if [[ "$TARGET_REPO_PATH" =~ gitlab\.com ]] || [ -n "${GITLAB_TOKEN:-}" ]; then
+          CLEAN_PATH=$(echo "$TARGET_REPO_PATH" | sed -E 's|https?://gitlab\.com/||; s|\.git$||')
+          git clone "https://oauth2:${TOKEN_TO_USE}@gitlab.com/${CLEAN_PATH}.git" "$TARGET_DIR" || mkdir -p "$TARGET_DIR"
+        else
+          CLEAN_PATH=$(echo "$TARGET_REPO_PATH" | sed -E 's|https?://github\.com/||; s|\.git$||')
+          git clone "https://x-access-token:${TOKEN_TO_USE}@github.com/${CLEAN_PATH}.git" "$TARGET_DIR" || mkdir -p "$TARGET_DIR"
+        fi
+      fi
+    - export TARGET_DIR
+    - ./scripts/run-agent.sh
+    - ./scripts/orchestrate.sh

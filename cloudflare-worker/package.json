@@ -1,0 +1,13 @@
+{
+  "name": "opencode-agent-relay",
+  "version": "1.0.0",
+  "description": "Cloudflare Worker Relay for OpenCode Agent Orchestration",
+  "main": "src/index.js",
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

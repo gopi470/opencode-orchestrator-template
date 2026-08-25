@@ -1,0 +1,87 @@
+name: OpenCode Agent Orchestrator
+
+on:
+  repository_dispatch:
+    types: [opencode-agent-task]
+  workflow_dispatch:
+    inputs:
+      task:
+        description: 'Task prompt for OpenCode'
+        required: true
+      target_tag:
+        description: 'Target tag (default, alt, work, etc)'
+        required: false
+        default: 'default'
+      requested_by:
+        description: 'User requesting the task'
+        required: false
+        default: 'manual-trigger'
+
+jobs:
+  run-opencode-agent:
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+
+    steps:
+      - name: Checkout Orchestrator Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js & Environment
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Run OpenCode Agent Task
+        env:
+          TASK: ${{ github.event.client_payload.task || inputs.task }}
+          REQUESTED_BY: ${{ github.event.client_payload.requested_by || inputs.requested_by }}
+          TARGET_TAG: ${{ github.event.client_payload.target_tag || inputs.target_tag || 'default' }}
+          TARGET_REPO_PATH: ${{ github.event.client_payload.target_repo_path }}
+          TARGET_PUSH_MODE: ${{ github.event.client_payload.target_push_mode }}
+          SLACK_RESPONSE_URL: ${{ github.event.client_payload.slack_response_url }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_D1_TOKEN: ${{ secrets.CF_D1_TOKEN }}
+          CF_D1_ID: ${{ secrets.CF_D1_ID }}
+          CF_KV_NAMESPACE_ID: ${{ secrets.CF_KV_NAMESPACE_ID }}
+          CF_KV_TOKEN: ${{ secrets.CF_KV_TOKEN }}
+          SPAWN_CF_ACCOUNT_ID: ${{ secrets.SPAWN_CF_ACCOUNT_ID }}
+          SPAWN_CF_API_TOKEN: ${{ secrets.SPAWN_CF_API_TOKEN }}
+          SPAWN_CF_D1_TOKEN: ${{ secrets.SPAWN_CF_D1_TOKEN }}
+          SPAWN_CF_KV_TOKEN: ${{ secrets.SPAWN_CF_KV_TOKEN }}
+          SPAWN_CF_SUBDOMAIN: ${{ secrets.SPAWN_CF_SUBDOMAIN }}
+          TARGET_REPO_TOKEN: ${{ secrets.TARGET_REPO_TOKEN }}
+          TARGET_USER_NAME: ${{ secrets.TARGET_USER_NAME }}
+          TARGET_USER_EMAIL: ${{ secrets.TARGET_USER_EMAIL }}
+          GITHUB_PAT: ${{ secrets.GITHUB_PAT }}
+          GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
+          PLATFORM: ${{ github.event.client_payload.platform || 'github' }}
+          PIPELINE_URL: 'https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}'
+          JOB_START_TIME: ${{ github.event.repository.pushed_at || '0' }}
+        run: |
+          chmod +x scripts/run-agent.sh scripts/orchestrate.sh
+          
+          TARGET_DIR="target_repo"
+          mkdir -p "$TARGET_DIR"
+          
+          export PUSH_MODE="${TARGET_PUSH_MODE:-direct}"
+          export BRANCH_NAME="agent/task-$(date +%s)"
+          
+          TOKEN_TO_USE="${TARGET_REPO_TOKEN:-${GITHUB_PAT:-${GITLAB_TOKEN:-}}}"
+          
+          # Clone target repo dynamically from GitLab or GitHub if specified
+          if [ -n "$TARGET_REPO_PATH" ]; then
+            if [[ "$TARGET_REPO_PATH" =~ gitlab\.com ]] || [ -n "${GITLAB_TOKEN:-}" ]; then
+              CLEAN_PATH=$(echo "$TARGET_REPO_PATH" | sed -E 's|https?://gitlab\.com/||; s|\.git$||')
+              git clone "https://oauth2:${TOKEN_TO_USE}@gitlab.com/${CLEAN_PATH}.git" "$TARGET_DIR" || mkdir -p "$TARGET_DIR"
+            else
+              CLEAN_PATH=$(echo "$TARGET_REPO_PATH" | sed -E 's|https?://github\.com/||; s|\.git$||')
+              git clone "https://x-access-token:${TOKEN_TO_USE}@github.com/${CLEAN_PATH}.git" "$TARGET_DIR" || mkdir -p "$TARGET_DIR"
+            fi
+          fi
+          
+          export TARGET_DIR
+          ./scripts/run-agent.sh
+          ./scripts/orchestrate.sh

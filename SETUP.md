@@ -1,0 +1,198 @@
+# 🛠️ OpenCode Agent Orchestrator — Master Setup Guide
+
+This zero-assumption master guide walks you step-by-step through setting up your own self-hosted **OpenCode Agent Orchestrator** instance across 1 to 4 orchestrator runners.
+
+> [!NOTE]
+> - 📖 **Architecture Overview**: For the full architecture diagram and 4-slot breakdown, see **[README.md](README.md)**.
+> - 📄 **Environment Schema**: For the complete environment variable configuration template, see **[.env.example](.env.example)**.
+
+---
+
+## ⚙️ Choose Your Setup Configuration
+
+Before configuring environment variables, select the deployment architecture that fits your setup:
+
+### 1️⃣ Single Cloudflare Account Setup *(Simplest & Quickest)*
+- **Use Case**: Best for developers or single-account Cloudflare setups.
+- **How It Works**: Everything (Worker Relay, D1 SQL `opencode-db`, Workers KV `agent_state`, and dynamically spawned Hono Worker APIs `app-*-api`) runs under **Account 1 (`CF_ACCOUNT_ID`)**.
+- **Token Permissions**: Your Account 1 API Token (`CF_D1_TOKEN` / `CF_KV_TOKEN`) **MUST have `Workers Scripts:Edit`**, `D1:Edit`, and `Workers KV Storage:Edit` permissions.
+- **Configuration**: Leave `SPAWN_CF_*` variables empty (system automatically uses Account 1).
+
+### 2️⃣ Dual Cloudflare Accounts Setup *(Isolated Edge Architecture)*
+- **Use Case**: Best for isolating infrastructure (Account 1: Relay Worker, D1 SQL, Workers KV) from spawned application backend Workers (Account 2).
+- **How It Works**:
+  - **Cloudflare Account 1**: Hosts Worker Relay, D1 SQL database (`opencode-db`), and Workers KV (`agent_state`).
+  - **Cloudflare Account 2**: Hosts dynamically spawned Hono Worker REST API scripts (`app-*-api.workers.dev`).
+- **Token Permissions**:
+  - `CF_D1_TOKEN` / `CF_KV_TOKEN`: `D1:Edit` & `Workers KV Storage:Edit` on **Account 1**.
+  - `SPAWN_CF_API_TOKEN`: `Workers Scripts:Edit` on **Account 2**.
+- **Configuration**: Set `SPAWN_CF_ACCOUNT_ID`, `SPAWN_CF_API_TOKEN`, and `SPAWN_CF_SUBDOMAIN`.
+
+### 3️⃣ Orchestrator Runners *(1 to 4 Slots)*
+- **Slot 1 (`SLOT1_*`)**: **Required** — Primary runner repository (handles `/agent` & `/agent-1`).
+- **Slots 2–4 (`SLOT2_*`, `SLOT3_*`, `SLOT4_*`)**: **Optional** — Additional parallel runners across GitHub or GitLab.
+
+### 4️⃣ Target Output Git Accounts *(Flexible App Codebase Destination)*
+- **Flexible Destination**: Output repositories (`app-*`, `opencode-outputs`, etc.) do **not** need to reside in an orchestrator account. They can be created on **any Git account** (either an existing orchestrator account or a completely separate new account/org).
+- **Commit Attribution**: Commits reflect `TARGET_USER_NAME` and `TARGET_USER_EMAIL` so the target repository owner receives full contribution graph credit.
+- **Required Token**: Requires `TARGET_REPO_TOKEN` with write and repository creation permissions on the target Git account.
+
+---
+
+## 🔑 Master Token & Variable Catalog
+
+Below is the complete reference catalog of all environment variables used in the OpenCode Orchestrator platform, formatted with **generic variable names** for maximum platform flexibility:
+
+| Variable Name | Scope / Purpose | Description | Where to Add It |
+| :--- | :--- | :--- | :--- |
+| **`SLACK_SIGNING_SECRET`** | Slack App | Slack App ➔ Basic Information ➔ App Credentials | Cloudflare Worker Secret |
+| **`SLACK_WEBHOOK_URL`** | Slack App | Slack App ➔ Incoming Webhooks URL | Cloudflare Worker Secret & CI Secrets |
+| **`VERCEL_TOKEN`** | Vercel | Vercel Account Settings ➔ Tokens (Frontend Edge Deployment) | Cloudflare Worker Secret & CI Secrets |
+| **`CF_ACCOUNT_ID`** | Cloudflare (Acc 1) | Account 1 ID (Relay Worker & D1 Database) | `wrangler.jsonc` & CI Secrets |
+| **`CF_D1_ID`** | Cloudflare (Acc 1) | D1 SQL Database UUID (`opencode-db`) | `wrangler.jsonc` & CI Secrets |
+| **`CF_D1_TOKEN`** | Cloudflare (Acc 1) | API Token with **D1:Edit** & **Workers KV Storage:Edit** permissions. *(CRITICAL: For single account setups with no Account 2, this token MUST also have **Workers Scripts:Edit** permission so it can deploy spawned Hono Workers!)* | CI Secrets |
+| **`CF_KV_NAMESPACE_ID`**| Cloudflare (Acc 1) | Workers KV Namespace UUID (`agent_state`) | `wrangler.jsonc` & CI Secrets |
+| **`CF_KV_TOKEN`** | Cloudflare (Acc 1) | API Token with **Workers KV Storage:Edit** permissions | CI Secrets |
+| **`SPAWN_CF_ACCOUNT_ID`**| Cloudflare (Acc 2) | Account 2 ID *(Optional — if omitted, system falls back to Account 1)* | Cloudflare Worker Secret & CI Secrets |
+| **`SPAWN_CF_API_TOKEN`** | Cloudflare (Acc 2) | Account 2 API Token with **Workers Scripts:Edit** permission *(Optional)* | Cloudflare Worker Secret & CI Secrets |
+| **`SPAWN_CF_D1_TOKEN`** | Cloudflare (Acc 2) | Account 2 API Token with **D1:Edit** permission *(Optional)* | CI Secrets (Optional) |
+| **`SPAWN_CF_KV_TOKEN`** | Cloudflare (Acc 2) | Account 2 API Token with **Workers KV Storage:Edit** permission *(Optional)* | CI Secrets (Optional) |
+| **`SPAWN_CF_SUBDOMAIN`** | Cloudflare (Acc 2) | Account 2 Workers Subdomain (e.g. `mycompany`) *(Optional)* | Cloudflare Worker Secret |
+| **`TARGET_APP_PLATFORM`**| Target App Repo | Target output platform override | Cloudflare Worker Secret |
+| **`TARGET_USER`** | Target App Repo | Target username/handle for repository creation | Cloudflare Worker Secret & CI Secrets |
+| **`TARGET_USER_NAME`** | Target App Repo | Full name for git commits on target app repositories | CI Secrets |
+| **`TARGET_USER_EMAIL`**| Target App Repo | Verified email for git commits (for contribution credit) | CI Secrets |
+| **`TARGET_REPO_TOKEN`**| Target App Repo | Generic PAT token used to clone, push, and open PRs/MRs on target repos | Cloudflare Worker Secret & CI Secrets |
+| **`SLOTx_PLATFORM`** | Orchestrator Slot | Target platform for Slot x (where `x` can be 1, 2, 3, or 4: `'github'` or `'gitlab'`) | Cloudflare Worker Secret |
+| **`SLOTx_REPO`** | Orchestrator Slot | Target repository path for Slot x (where `x` can be 1, 2, 3, or 4: `owner/repo-name` or GitLab Project ID) | Cloudflare Worker Secret |
+| **`SLOTx_TOKEN`** | Orchestrator Slot | **Trigger Token required by Worker** to fire Slot x CI run (where `x` can be 1, 2, 3, or 4: GitHub PAT or GitLab Trigger Token / PAT) | Cloudflare Worker Secret |
+| **`OPENCODE_API_KEY`** | OpenCode AI *(Optional)* | **Completely Optional**. API key from [opencode.ai](https://opencode.ai). If omitted, OpenCode AI operates seamlessly using local CLI engine fallback without breaking. | CI/CD Secrets *(Optional)* |
+
+---
+
+## 🛠️ Step-by-Step Deployment Instructions
+
+### Step 1: Cloudflare Setup (Worker Relay, D1 Database & KV)
+
+> [!IMPORTANT]
+> 💡 **Single vs Dual Cloudflare Account Setup**:
+> - **Single Account Setup**: If you do not provide a second Cloudflare account (`SPAWN_CF_*`), the system **automatically uses Account 1 (`CF_ACCOUNT_ID`)** to deploy spawned Hono Worker REST APIs!
+> - **Permissions Warning**: For Single Account setups, your Account 1 API Token (`CF_D1_TOKEN` / `CF_KV_TOKEN`) **MUST have `Workers Scripts:Edit` permission** in addition to `D1:Edit` & `Workers KV Storage:Edit`.
+
+1. Open terminal inside `cloudflare-worker/`:
+   ```bash
+   cd cloudflare-worker
+   npm install
+   ```
+
+2. Create D1 SQL database & Workers KV namespace under Account 1:
+   ```bash
+   npx wrangler d1 create opencode-db
+   npx wrangler kv namespace create agent_state
+   ```
+
+3. Copy the returned `database_id` and `kv_namespace_id` into `cloudflare-worker/wrangler.jsonc`.
+
+4. Deploy Worker Relay to Account 1:
+   ```bash
+   npx wrangler deploy
+   ```
+
+5. Set production Worker Secrets:
+   ```bash
+   # Slack Secrets
+   npx wrangler secret put SLACK_SIGNING_SECRET
+   npx wrangler secret put SLACK_WEBHOOK_URL
+
+   # Vercel Deployment Secret
+   npx wrangler secret put VERCEL_TOKEN
+
+   # Cloudflare Account 2 Secrets (For App Workers Deployment & Teardown)
+   npx wrangler secret put SPAWN_CF_ACCOUNT_ID
+   npx wrangler secret put SPAWN_CF_API_TOKEN
+   npx wrangler secret put SPAWN_CF_SUBDOMAIN
+
+   # Generic Target App Platform Credentials
+   npx wrangler secret put TARGET_APP_PLATFORM
+   npx wrangler secret put TARGET_USER
+   npx wrangler secret put TARGET_REPO_TOKEN
+
+   # Slot 1 Orchestrator Configuration
+   npx wrangler secret put SLOT1_PLATFORM
+   npx wrangler secret put SLOT1_REPO
+   npx wrangler secret put SLOT1_TOKEN
+   ```
+
+---
+
+### Step 2: CI/CD Pipeline Secrets Setup
+
+In your Orchestrator repository Settings ➔ **Secrets**:
+
+Add the following environment secrets:
+1. `OPENCODE_API_KEY`
+2. `SLACK_WEBHOOK_URL`
+3. `VERCEL_TOKEN`
+4. `CF_ACCOUNT_ID`
+5. `CF_D1_ID`
+6. `CF_D1_TOKEN`
+7. `CF_KV_NAMESPACE_ID`
+8. `CF_KV_TOKEN`
+9. `SPAWN_CF_ACCOUNT_ID`
+10. `SPAWN_CF_API_TOKEN`
+11. `TARGET_REPO_TOKEN`
+12. `TARGET_USER_EMAIL`
+
+---
+
+### Step 3: Slack App & Slash Commands Setup
+
+1. Go to [api.slack.com/apps](https://api.slack.com/apps) ➔ Select your App.
+2. Go to **Slash Commands** ➔ Set **Request URL** for ALL commands to your deployed Worker URL:
+   `https://<your-worker-subdomain>.workers.dev/`
+3. Register `/agent`, `/agent-1`, `/agent-2`, `/agent-3`, `/agent-4`, `/bind`, `/tags`, `/history`, `/redeploy`, `/test`, `/delete`, `/check`, `/unlock`, `/help`.
+4. Go to **Interactivity & Shortcuts**, toggle **ON**, set **Request URL** to `https://<your-worker-subdomain>.workers.dev/` and click **Save Changes**.
+
+---
+
+### Step 4: Initializing Default Target Repositories & D1 SQL Tags
+
+1. **Create the 2 Default Repositories**: On your target GitHub or GitLab account, create two new repositories:
+   - **`opencode-outputs`** (for general non-monorepo outputs & scratch files)
+   - **`opencode-logs`** (for execution trajectory logs)
+
+2. **Bind the Repositories**: Once your Cloudflare Worker Relay and Slack App are set up, run these two commands in Slack:
+
+```text
+/bind default YOUR_TARGET_USERNAME/opencode-outputs push
+/bind logs YOUR_TARGET_USERNAME/opencode-logs push
+```
+- **`default` tag**: Binds any general task (`/agent <task>`) to `YOUR_TARGET_USERNAME/opencode-outputs`.
+- **`logs` tag**: Binds log archive tasks to `YOUR_TARGET_USERNAME/opencode-logs`.
+
+---
+
+### Step 5: Run Your First Task!
+
+In Slack, run:
+```text
+/agent create: Build a todo app in React, TypeScript, TailwindCSS, and Hono Worker with D1 persistence
+```
+
+1. Slack sends request to Cloudflare Worker Relay.
+2. Relay validates request signature, reserves tag lock in KV, auto-inserts record into D1 SQL `target_tags`, and dispatches to CI pipeline.
+3. CI runner executes OpenCode AI agent.
+4. Agent builds app, deploys frontend to Vercel and backend to Cloudflare Account 2, pushes code to target repository, and opens PR/MR!
+
+---
+
+## 📜 Credits & Project Origin
+
+Created and designed by **Gopinath S**:
+
+- **GitHub Profiles**: [@gopi591](https://github.com/gopi591) \| [@gopi470](https://github.com/gopi470)
+- **GitLab Profile**: [@gopi470](https://gitlab.com/gopi470)
+- **Original Repositories**:
+  - 🐙 **GitHub Account 1**: [gopi591/opencode-orchestrator](https://github.com/gopi591/opencode-orchestrator)
+  - 🐙 **GitHub Account 2**: [gopi470/opencode-orchestrator-2](https://github.com/gopi470/opencode-orchestrator-2)
+  - 🦊 **GitLab**: [gopi470/opencode-remote](https://gitlab.com/gopi470/opencode-remote)
