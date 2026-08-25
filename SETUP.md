@@ -19,10 +19,10 @@ Before configuring environment variables, select the deployment architecture tha
 - **Configuration**: Leave `SPAWN_CF_*` variables empty (system automatically uses Account 1).
 
 ### 2️⃣ Dual Cloudflare Accounts Setup *(Isolated Edge Architecture)*
-- **Use Case**: Best for isolating infrastructure (Account 1: Relay Worker, D1 SQL, Workers KV) from spawned application backend Workers (Account 2).
-- **How It Works**:
-  - **Cloudflare Account 1**: Hosts Worker Relay, D1 SQL database (`opencode-db`), and Workers KV (`agent_state`).
-  - **Cloudflare Account 2**: Hosts dynamically spawned Hono Worker REST API scripts (`app-*-api.workers.dev`).
+- **Use Case**: Best for isolating central infrastructure (Account 1: Relay Worker, D1 SQL Database, Workers KV) from spawned application backend Workers (Account 2).
+- **Single Central Database Architecture**:
+  - **Account 1**: Hosts the single central Cloudflare D1 SQL database (`opencode-db`), Workers KV (`agent_state`), and Worker Relay script.
+  - **Account 2**: Dynamically hosts spawned full-stack Hono Worker REST API scripts (`app-*-api.workers.dev`). Account 2 **does NOT require creating a second D1 database manually** — all app tags and metadata are managed centrally on Account 1!
 - **Token Permissions**:
   - `CF_D1_TOKEN` / `CF_KV_TOKEN`: `D1:Edit` & `Workers KV Storage:Edit` on **Account 1**.
   - `SPAWN_CF_API_TOKEN`: `Workers Scripts:Edit` on **Account 2**.
@@ -107,11 +107,6 @@ Below is the complete reference catalog of all environment variables used in the
    # Vercel Deployment Secret
    npx wrangler secret put VERCEL_TOKEN
 
-   # Cloudflare Account 2 Secrets (For App Workers Deployment & Teardown)
-   npx wrangler secret put SPAWN_CF_ACCOUNT_ID
-   npx wrangler secret put SPAWN_CF_API_TOKEN
-   npx wrangler secret put SPAWN_CF_SUBDOMAIN
-
    # Generic Target App Platform Credentials
    npx wrangler secret put TARGET_APP_PLATFORM
    npx wrangler secret put TARGET_USER
@@ -122,6 +117,23 @@ Below is the complete reference catalog of all environment variables used in the
    npx wrangler secret put SLOT1_REPO
    npx wrangler secret put SLOT1_TOKEN
    ```
+
+---
+
+### Step 1B: Setting Up Second Cloudflare Account (Optional — Dual Account Setup)
+
+If you choose **Option 2 (Dual Cloudflare Accounts Setup)** to host spawned backend Worker APIs on a separate Cloudflare account:
+
+1. **Get Account 2 Account ID**: Log in to [dash.cloudflare.com](https://dash.cloudflare.com) under Account 2 ➔ Copy **Account ID** from the right sidebar (`SPAWN_CF_ACCOUNT_ID`).
+2. **Create Account 2 API Token**: Go to **My Profile** ➔ **API Tokens** ➔ **Create Token** ➔ Select **Edit Cloudflare Workers** template (`Account - Workers Scripts: Edit` permission) ➔ Copy Token (`SPAWN_CF_API_TOKEN`).
+3. **Get Account 2 Workers Subdomain**: Go to **Workers & Pages** in Account 2 ➔ Copy your Workers subdomain (e.g., `mycompany` from `mycompany.workers.dev`) (`SPAWN_CF_SUBDOMAIN`).
+4. **Save Account 2 Secrets**:
+   ```bash
+   npx wrangler secret put SPAWN_CF_ACCOUNT_ID
+   npx wrangler secret put SPAWN_CF_API_TOKEN
+   npx wrangler secret put SPAWN_CF_SUBDOMAIN
+   ```
+   *(Also add `SPAWN_CF_ACCOUNT_ID`, `SPAWN_CF_API_TOKEN`, and `SPAWN_CF_SUBDOMAIN` to your CI/CD secrets).*
 
 ---
 
@@ -138,10 +150,12 @@ Add the following environment secrets:
 6. `CF_D1_TOKEN`
 7. `CF_KV_NAMESPACE_ID`
 8. `CF_KV_TOKEN`
-9. `SPAWN_CF_ACCOUNT_ID`
-10. `SPAWN_CF_API_TOKEN`
-11. `TARGET_REPO_TOKEN`
-12. `TARGET_USER_EMAIL`
+9. `SPAWN_CF_ACCOUNT_ID` *(Optional)*
+10. `SPAWN_CF_API_TOKEN` *(Optional)*
+11. `SPAWN_CF_SUBDOMAIN` *(Optional)*
+12. `TARGET_REPO_TOKEN`
+13. `TARGET_USER_NAME`
+14. `TARGET_USER_EMAIL`
 
 ---
 
@@ -186,13 +200,10 @@ In Slack, run:
 
 ---
 
-## 📜 Credits & Project Origin
+## 📜 Project Origin
 
 Created and designed by **Gopinath S**:
 
-- **GitHub Profiles**: [@gopi591](https://github.com/gopi591) \| [@gopi470](https://github.com/gopi470)
+- **GitHub Profile**: [@gopi470](https://github.com/gopi470)
 - **GitLab Profile**: [@gopi470](https://gitlab.com/gopi470)
-- **Original Repositories**:
-  - 🐙 **GitHub Account 1**: [gopi591/opencode-orchestrator](https://github.com/gopi591/opencode-orchestrator)
-  - 🐙 **GitHub Account 2**: [gopi470/opencode-orchestrator-2](https://github.com/gopi470/opencode-orchestrator-2)
-  - 🦊 **GitLab**: [gopi470/opencode-remote](https://gitlab.com/gopi470/opencode-remote)
+

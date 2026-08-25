@@ -78,21 +78,18 @@ The OpenCode Worker Relay features a **platform-agnostic 4-slot system** (`/agen
 
 ---
 
-## 🚀 Setup & Installation
+## 🚀 Documentation & Setup
 
-All setup instructions for configuring 1 to 4 orchestrator slots are documented in **[SETUP.md](SETUP.md)**.
-
-👉 **[Click here to view SETUP.md](SETUP.md)** to get started!
+- 🛠️ **Setup & Installation Guide**: **[SETUP.md](SETUP.md)** — Step-by-step master setup guide & token catalog.
+- 📖 **Usage Guide & Slack Cheat Sheet**: **[USAGE.md](USAGE.md)** — All 14 Slack slash commands, prompt tips, and best practices.
+- 📘 **Extended Architecture Deep Dive**: **[READMEext.md](READMEext.md)** — End-to-end flow, D1 SQL schema, and Workers KV state engine.
+- 🎯 **Prompt Engineering Rules**: **[PROMPT_RULES.md](PROMPT_RULES.md)** — Operational directives, D1 rules, and model failover sequence.
 
 ---
 
-## 📜 Credits & Project Origin
+## 📜 Project Origin
 
 Created and designed by **Gopinath S**:
 
-- **GitHub Profiles**: [@gopi591](https://github.com/gopi591) \| [@gopi470](https://github.com/gopi470)
+- **GitHub Profile**: [@gopi470](https://github.com/gopi470)
 - **GitLab Profile**: [@gopi470](https://gitlab.com/gopi470)
-- **Original Repositories**:
-  - 🐙 **GitHub Account 1**: [gopi591/opencode-orchestrator](https://github.com/gopi591/opencode-orchestrator)
-  - 🐙 **GitHub Account 2**: [gopi470/opencode-orchestrator-2](https://github.com/gopi470/opencode-orchestrator-2)
-  - 🦊 **GitLab**: [gopi470/opencode-remote](https://gitlab.com/gopi470/opencode-remote)
