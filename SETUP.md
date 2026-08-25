@@ -162,20 +162,21 @@ To allow OpenCode to automatically scaffold and deploy frontend UIs (like React/
 In your Orchestrator repository Settings ➔ **Secrets**:
 
 Add the following environment secrets:
-1. `OPENCODE_API_KEY`
-2. `SLACK_WEBHOOK_URL`
-3. `VERCEL_TOKEN`
-4. `CF_ACCOUNT_ID`
-5. `CF_D1_ID`
-6. `CF_D1_TOKEN`
-7. `CF_KV_NAMESPACE_ID`
-8. `CF_KV_TOKEN`
-9. `SPAWN_CF_ACCOUNT_ID` *(Optional)*
-10. `SPAWN_CF_API_TOKEN` *(Optional)*
+1. `SLACK_WEBHOOK_URL`
+2. `VERCEL_TOKEN`
+3. `CF_ACCOUNT_ID`
+4. `CF_D1_ID`
+5. `CF_D1_TOKEN`
+6. `CF_KV_NAMESPACE_ID`
+7. `CF_KV_TOKEN`
+8. `SPAWN_CF_ACCOUNT_ID` *(Optional)*
+9. `SPAWN_CF_API_TOKEN` *(Optional)*
+10. `SPAWN_CF_D1_ID` *(Optional)*
 11. `SPAWN_CF_SUBDOMAIN` *(Optional)*
 12. `TARGET_REPO_TOKEN`
 13. `TARGET_USER_NAME`
 14. `TARGET_USER_EMAIL`
+15. `OPENCODE_API_KEY` *(Optional)*
 
 ---
 
