@@ -206,6 +206,8 @@ if [[ "${TARGET_REPO_PATH:-}" =~ gitlab\.com ]] || [ "${PLATFORM:-}" = "gitlab" 
   IS_GITLAB_TARGET=true
 fi
 
+DEFAULT_BRANCH="${TARGET_DEFAULT_BRANCH:-$(git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed 's@^refs/remotes/origin/@@' || echo "main")}"
+
 if [ "$CHANGES_EXIST" = true ]; then
   if [ "$PUSH_MODE" = "mr" ]; then
     log "Pushing branch $BRANCH_NAME to origin..."
@@ -214,26 +216,42 @@ if [ "$CHANGES_EXIST" = true ]; then
       if [ "$IS_GITLAB_TARGET" = true ] && [ -n "${GL_TOKEN_TO_USE:-}" ]; then
         log "Opening GitLab Merge Request..."
         MR_TITLE="opencode: ${TASK:0:72}"
-        MR_BODY="Task requested by @${REQUESTED_BY}:\n\n${TASK}"
+        MR_BODY="Task requested by @${REQUESTED_BY:-user}:\n\n${TASK}"
         CLEAN_TARGET_PATH=$(echo "${TARGET_REPO_PATH:-${GITLAB_PROJECT_ID:-}}" | sed -E 's|https?://gitlab\.com/||; s|\.git$||')
         ENCODED_PATH=$(echo -n "${CLEAN_TARGET_PATH}" | jq -sRr @uri)
+        
+        MR_JSON=$(jq -n \
+          --arg sb "$BRANCH_NAME" \
+          --arg tb "$DEFAULT_BRANCH" \
+          --arg title "$MR_TITLE" \
+          --arg desc "$MR_BODY" \
+          '{source_branch: $sb, target_branch: $tb, title: $title, description: $desc, remove_source_branch: true}')
+
         MR_RESP=$(curl -sf -X POST \
           "https://gitlab.com/api/v4/projects/${ENCODED_PATH}/merge_requests" \
           -H "PRIVATE-TOKEN: ${GL_TOKEN_TO_USE}" \
           -H "Content-Type: application/json" \
-          -d "{\"source_branch\":\"${BRANCH_NAME}\",\"target_branch\":\"main\",\"title\":\"${MR_TITLE}\",\"description\":\"${MR_BODY}\",\"remove_source_branch\":true}")
+          -d "$MR_JSON")
         MR_URL=$(echo "$MR_RESP" | jq -r '.web_url // empty')
         MR_IID=$(echo "$MR_RESP" | jq -r '.iid // empty')
         [ -n "$MR_URL" ] && MR_CREATED=true
       elif [ "${PLATFORM:-}" =~ ^github ] || [ -n "${PAT_TO_USE:-}" ]; then
         log "Opening GitHub Pull Request..."
         PR_TITLE="opencode: ${TASK:0:72}"
-        PR_BODY="Task requested by @${REQUESTED_BY}:\n\n${TASK}"
+        PR_BODY="Task requested by @${REQUESTED_BY:-user}:\n\n${TASK}"
+        
+        PR_JSON=$(jq -n \
+          --arg title "$PR_TITLE" \
+          --arg head "$BRANCH_NAME" \
+          --arg base "$DEFAULT_BRANCH" \
+          --arg body "$PR_BODY" \
+          '{title: $title, head: $head, base: $base, body: $body}')
+
         PR_RESP=$(curl -sf -X POST \
           "https://api.github.com/repos/${TARGET_REPO_PATH:-${GITHUB_REPOSITORY}}/pulls" \
           -H "Authorization: Bearer ${PAT_TO_USE}" \
           -H "Content-Type: application/json" \
-          -d "{\"title\":\"${PR_TITLE}\",\"head\":\"${BRANCH_NAME}\",\"base\":\"main\",\"body\":\"${PR_BODY}\"}")
+          -d "$PR_JSON")
         MR_URL=$(echo "$PR_RESP" | jq -r '.html_url // empty')
         MR_IID=$(echo "$PR_RESP" | jq -r '.number // empty')
         [ -n "$MR_URL" ] && MR_CREATED=true
@@ -242,11 +260,11 @@ if [ "$CHANGES_EXIST" = true ]; then
       record_failure "git push failed"
     fi
   else
-    log "Direct push mode active. Pushing directly to main..."
-    if git push origin "$BRANCH_NAME:main"; then
+    log "Direct push mode active. Pushing directly to ${DEFAULT_BRANCH}..."
+    if git push origin "$BRANCH_NAME:$DEFAULT_BRANCH"; then
       PUSH_SUCCESS=true
     else
-      record_failure "git push to main failed"
+      record_failure "git push to ${DEFAULT_BRANCH} failed"
     fi
   fi
 fi
@@ -266,7 +284,7 @@ if [ ${#FAILURES[@]} -eq 0 ]; then
     if [ "$MR_CREATED" = true ]; then
       OUTCOME="Opened MR (!${MR_IID})"
     else
-      OUTCOME="Pushed to main"
+      OUTCOME="Pushed to ${DEFAULT_BRANCH}"
     fi
   else
     OUTCOME="No changes needed"
@@ -275,42 +293,22 @@ else
   OUTCOME="Failed: ${FAILURES[*]}"
 fi
 
-d1_log_history "${TARGET_TAG}" "${TASK}" "${PLATFORM:-ci}" "${TARGET_REPO_PATH:-}" "${REQUESTED_BY}" "${OUTCOME}" "${VALIDATION_STATUS}" "${DURATION_STR}"
+d1_log_history "${TARGET_TAG}" "${TASK}" "${PLATFORM:-ci}" "${TARGET_REPO_PATH:-}" "${REQUESTED_BY:-user}" "${OUTCOME}" "${VALIDATION_STATUS}" "${DURATION_STR}"
 
-if [ ${#FAILURES[@]} -eq 0 ]; then
-  kv_delete "lock:${TARGET_TAG}"
-  kv_delete "running:${TARGET_TAG}"
-  kv_write "last:${TARGET_TAG}" "$(cat <<EOF
-{
-  "tag": "${TARGET_TAG}",
-  "platform": "${PLATFORM:-ci}",
-  "repo_path": "${TARGET_REPO_PATH:-}",
-  "task": $(echo "$TASK" | jq -R .),
-  "requested_by": "${REQUESTED_BY}",
-  "outcome": "${OUTCOME}",
-  "duration": "${DURATION_STR}",
-  "finished_at": "$(date -u +"%Y-%m-%dT%H:%M:%SZ")",
-  "pipeline_url": "${PIPELINE_URL:-}"
-}
-EOF
-)"
-else
-  kv_delete "lock:${TARGET_TAG}"
-  kv_delete "running:${TARGET_TAG}"
-  kv_write "last:${TARGET_TAG}" "$(cat <<EOF
-{
-  "tag": "${TARGET_TAG}",
-  "platform": "${PLATFORM:-ci}",
-  "repo_path": "${TARGET_REPO_PATH:-}",
-  "task": $(echo "$TASK" | jq -R .),
-  "requested_by": "${REQUESTED_BY}",
-  "outcome": "❌ ${OUTCOME}",
-  "duration": "${DURATION_STR}",
-  "finished_at": "$(date -u +"%Y-%m-%dT%H:%M:%SZ")",
-  "pipeline_url": "${PIPELINE_URL:-}"
-}
-EOF
-)"
-fi
+LAST_JSON=$(jq -n \
+  --arg tag "${TARGET_TAG}" \
+  --arg platform "${PLATFORM:-ci}" \
+  --arg repo "${TARGET_REPO_PATH:-}" \
+  --arg task "$TASK" \
+  --arg user "${REQUESTED_BY:-user}" \
+  --arg outcome "${OUTCOME}" \
+  --arg duration "${DURATION_STR}" \
+  --arg finished "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" \
+  --arg pipe "${PIPELINE_URL:-}" \
+  '{tag: $tag, platform: $platform, repo_path: $repo, task: $task, requested_by: $user, outcome: $outcome, duration: $duration, finished_at: $finished, pipeline_url: $pipe}')
+
+kv_delete "lock:${TARGET_TAG}"
+kv_delete "running:${TARGET_TAG}"
+kv_write "last:${TARGET_TAG}" "$LAST_JSON"
 
 log "Orchestration phase complete. Outcome: ${OUTCOME}"
