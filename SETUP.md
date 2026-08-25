@@ -137,6 +137,22 @@ If you choose **Option 2 (Dual Cloudflare Accounts Setup)** to host spawned back
 
 ---
 
+### Step 1C: Vercel Account & Token Setup (Frontend Edge Deployment)
+
+To allow OpenCode to automatically scaffold and deploy frontend UIs (like React/Vite) to Vercel, you need to connect your Vercel account to your target Git platform and generate an API token.
+
+1. **Bind Git Provider to Vercel**: 
+   - Log in to your [Vercel account](https://vercel.com).
+   - Go to **Settings** ➔ **Login Connections** (or **Git Connections** in the account settings).
+   - Connect the specific GitHub or GitLab account that you will be using as your Target App Repository (the account defined by `TARGET_USER`). Ensure Vercel has permissions to access repositories created by this account.
+2. **Generate Vercel API Token**:
+   - Go to **Account Settings** ➔ **Tokens** (or navigate to `https://vercel.com/account/tokens`).
+   - Click **Create** to generate a new token.
+   - Name the token (e.g., `OpenCode Agent Deployer`), set the scope to your personal account or team, and set no expiration (or a suitable expiration).
+   - Copy the generated token. This will be your `VERCEL_TOKEN` in the next steps.
+
+---
+
 ### Step 2: CI/CD Pipeline Secrets Setup
 
 In your Orchestrator repository Settings ➔ **Secrets**:
